@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5D Chess Lab Engine</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <img class="logo" src="icon.svg" alt="">
+  <div class="titles">
+    <h1>5D Chess Lab Engine</h1>
+    <span class="sub" id="app-version"></span>
+  </div>
+</header>
+
+<div class="bars" id="bars"></div>
+
+<main>
+  <section class="card hero">
+    <div class="state">
+      <span class="dot" id="dot"></span>
+      <div class="state-text">
+        <b id="headline">Starting</b>
+        <span id="detail"></span>
+      </div>
+    </div>
+    <div class="progress hidden" id="progress"><div id="progress-bar"></div></div>
+    <button class="btn hidden" id="retry">Try again</button>
+    <button class="btn primary big" id="connect">Connect to 5D Chess Lab</button>
+    <p class="hint">Opens 5D Chess Lab in your browser and adds this engine to its analysis board. To use it from another computer, <button class="link" id="copy">copy the link</button> and open it there.</p>
+  </section>
+
+  <section class="card live hidden" id="live">
+    <h2>Analysing</h2>
+    <div class="stats">
+      <div><span class="k">Depth</span><b id="s-depth">-</b></div>
+      <div><span class="k">Speed</span><b id="s-nps">-</b></div>
+      <div><span class="k">Nodes</span><b id="s-nodes">-</b></div>
+      <div><span class="k">Lines</span><b id="s-lines">-</b></div>
+    </div>
+    <div class="pv" id="s-pv"></div>
+  </section>
+
+  <section class="card">
+    <h2>Engine</h2>
+    <div class="row">
+      <span class="label">Engine</span>
+      <span class="value" id="engine-name">Kairos</span>
+      <span class="tag" id="engine-build"></span>
+    </div>
+    <label class="row">
+      <span class="label">Threads</span>
+      <input type="range" id="threads" min="1" max="8" step="1">
+      <output id="threads-v"></output>
+    </label>
+    <label class="row">
+      <span class="label">Memory</span>
+      <select id="hash"></select>
+    </label>
+    <label class="row">
+      <span class="label">Name</span>
+      <input type="text" id="name" maxlength="60" spellcheck="false">
+    </label>
+    <p class="hint">Pages can use up to this many threads and this much memory. The name is what the analysis board calls this engine.</p>
+  </section>
+
+  <details class="card more">
+    <summary>More</summary>
+    <div class="more-body">
+      <label class="more-item switch-item">
+        <div>
+          <b>Start when I sign in</b>
+          <span>Opens in the tray, so the engine is there whenever you analyse. Closing the window keeps it running too.</span>
+        </div>
+        <input type="checkbox" class="switch" id="autostart">
+      </label>
+      <div class="more-item">
+        <div>
+          <b>Another engine</b>
+          <span id="custom-text">Run your own 5DUCI engine instead of the downloaded Kairos.</span>
+        </div>
+        <button class="btn" id="choose">Choose file</button>
+        <button class="btn hidden" id="use-kairos">Use Kairos</button>
+      </div>
+      <div class="more-item">
+        <div>
+          <b>Updates</b>
+          <span id="update-text">Kairos and this app look for new versions when they start.</span>
+        </div>
+        <button class="btn" id="check">Check now</button>
+      </div>
+      <div class="more-item">
+        <div>
+          <b>Disconnect browsers</b>
+          <span>Browsers you connected stop reaching this engine until you click Connect again.</span>
+        </div>
+        <button class="btn danger" id="new-id">Disconnect</button>
+      </div>
+    </div>
+  </details>
+</main>
+
+<footer>
+  <button class="link" data-url="https://github.com/FirePlank/5d-chess-lab-engine">About this app</button>
+  <span>·</span>
+  <button class="link" data-url="https://github.com/FirePlank/5d-chess-engine">Kairos</button>
+  <span>·</span>
+  <button class="link" data-url="https://fireplank.github.io/5d-chess-lab/">5D Chess Lab</button>
+</footer>
+
+<div class="toast hidden" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
