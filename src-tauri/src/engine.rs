@@ -25,6 +25,21 @@ pub struct Job {
     pub threads: u32,
     pub hash: u32,
     pub new_game: bool,
+    /// A game against the engine: its clock (the engine manages its own time), else `movetime`.
+    pub clock: Option<Clock>,
+    /// 1 to 8 (8 is full strength).
+    pub skill: u32,
+    /// Play known opening theory without searching.
+    pub book: bool,
+}
+
+/// The engine's side of the clock in a game, in milliseconds.
+#[derive(Clone, Debug)]
+pub struct Clock {
+    pub time_left: u64,
+    pub increment: u64,
+    pub delay: u64,
+    pub tl_delay: u64,
 }
 
 impl Job {
@@ -51,6 +66,14 @@ impl Job {
             threads: n("threads").unwrap_or(1).clamp(1, 1024) as u32,
             hash: n("hash").unwrap_or(64).clamp(1, 1 << 20) as u32,
             new_game: v.get("newGame").and_then(|x| x.as_bool()).unwrap_or(false),
+            clock: n("timeLeft").map(|t| Clock {
+                time_left: t.clamp(1, 86_400_000),
+                increment: n("increment").unwrap_or(0).min(3_600_000),
+                delay: n("delay").unwrap_or(0).min(3_600_000),
+                tl_delay: n("delayPerTimeline").unwrap_or(0).min(3_600_000),
+            }),
+            skill: n("skillLevel").unwrap_or(8).clamp(1, 8) as u32,
+            book: v.get("book").and_then(|x| x.as_bool()).unwrap_or(false),
         })
     }
 }
@@ -224,7 +247,7 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
     let mut buffered: Vec<String> = Vec::new();
     let mut last_flush = Instant::now();
     // Options as the engine has them now.
-    let mut applied: (u32, u32, u32) = (0, 0, 0);
+    let mut applied: (u32, u32, u32, u32, Option<bool>) = (0, 0, 0, 0, None);
     let mut crashes: Vec<Instant> = Vec::new();
     let mut restart_at: Option<Instant> = Some(Instant::now());
 
@@ -238,7 +261,7 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
             restart_at = None;
             proc = None;
             generation += 1;
-            applied = (0, 0, 0);
+            applied = (0, 0, 0, 0, None);
             let Some((path, name, build)) = engine_choice(&shared) else {
                 // Not downloaded yet: kairos::check installs it and restarts us.
                 phase = Phase::Down;
@@ -448,7 +471,13 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
             if applied.2 != j.multipv {
                 ok &= p.send(&format!("setoption name MultiPV value {}", j.multipv));
             }
-            applied = (threads, hash, j.multipv);
+            if applied.3 != j.skill {
+                ok &= p.send(&format!("setoption name Skill Level value {}", j.skill));
+            }
+            if applied.4 != Some(j.book) {
+                ok &= p.send(&format!("setoption name OwnBook value {}", j.book));
+            }
+            applied = (threads, hash, j.multipv, j.skill, Some(j.book));
             if j.new_game {
                 ok &= p.send("5ducinewgame");
             }
@@ -457,7 +486,20 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
             if let Some(d) = j.depth {
                 go += &format!(" depth {d}");
             }
-            go += &format!(" movetime {}", j.movetime);
+            match &j.clock {
+                // The engine's own time management; both sides get the engine's clock, as it
+                // reads only the side to move's.
+                Some(c) => {
+                    go += &format!(
+                        " wtime {t} btime {t} winc {i} binc {i} wdelay {d} bdelay {d} wtldelay {l} btldelay {l}",
+                        t = c.time_left,
+                        i = c.increment,
+                        d = c.delay,
+                        l = c.tl_delay
+                    )
+                }
+                None => go += &format!(" movetime {}", j.movetime),
+            }
             if let Some(n) = j.nodes {
                 go += &format!(" nodes {n}");
             }
@@ -471,7 +513,7 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
                 shared.update(true, |s| {
                     s.engine = "searching";
                     s.searches += 1;
-                    s.search = Some(SearchView { multipv: j.multipv, threads, hash, ..Default::default() });
+                    s.search = Some(SearchView { multipv: j.multipv, threads, hash, game: j.clock.is_some() || j.skill < 8 || j.book, ..Default::default() });
                 });
                 job = Some(j);
             } else {

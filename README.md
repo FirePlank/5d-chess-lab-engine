@@ -41,6 +41,11 @@ The app is not code-signed yet, so your system may warn the first time you open 
 
 ![The analysis board using the desktop engine](docs/analysis-board.png)
 
+Games against Kairos use the app too. In the game options, **Desktop engine** (next to
+*Opening book*) is on once you have paired, and Kairos's name shows the **Native** tag during
+the game. If the app is closed, the browser engine plays instead. While Kairos plays you, the
+app shows only that it is thinking, not its line.
+
 Closing the window keeps the app running in the system tray, where the engine stays available.
 Click the tray icon to open the window again, or right-click it to quit. Turn on **Start when I
 sign in** under *More* and you won't need to open the app again.

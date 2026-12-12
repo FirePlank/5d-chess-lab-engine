@@ -56,6 +56,7 @@ function headline(st) {
   if (st.relay === 'connecting' || st.engine === 'starting') return ['', 'Connecting', 'Reaching 5D Chess Lab'];
   if (st.engine === 'searching') {
     const s = st.search || {};
+    if (s.game) return ['busy', 'Playing a game', 'Kairos is thinking about its move'];
     return ['busy', 'Analysing', s.depth ? `Depth ${s.depth} · ${fmtNum(s.nps)} nodes/s` : 'Starting the search'];
   }
   if (st.pages > 0) {
@@ -130,8 +131,11 @@ function render(s) {
     $('#s-nps').textContent = v.nps ? fmtNum(v.nps) + '/s' : '-';
     $('#s-nodes').textContent = fmtNum(v.nodes);
     $('#s-lines').textContent = v.multipv || 1;
-    $('#s-pv').textContent = v.pv || '';
-    $('#s-pv').title = v.pv || '';
+    // In a game against Kairos its line would give the game away: only the effort shows.
+    $('#live-title').textContent = v.game ? 'Thinking' : 'Analysing';
+    $('#s-pv').textContent = v.game ? '' : v.pv || '';
+    $('#s-pv').title = v.game ? '' : v.pv || '';
+    $('#s-pv').classList.toggle('hidden', !!v.game);
   }
 
   // The engine and its limits.

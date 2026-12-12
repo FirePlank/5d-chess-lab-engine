@@ -41,6 +41,8 @@ pub struct SearchView {
     pub multipv: u32,
     pub threads: u32,
     pub hash: u32,
+    /// A game against the engine: the window hides the engine's line and score.
+    pub game: bool,
 }
 
 #[derive(Clone, Serialize)]

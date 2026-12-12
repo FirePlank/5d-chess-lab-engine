@@ -34,6 +34,8 @@ pub fn status_message(shared: &Shared) -> Value {
         "name": c.name,
         "engine": s.engine_name,
         "app": env!("CARGO_PKG_VERSION"),
+        // What this app's searches take beyond analysis: 2 adds games (a clock, Skill Level, OwnBook).
+        "proto": 2,
         "maxThreads": c.max_threads,
         "maxHash": c.max_hash,
         "busy": s.engine == "searching",
