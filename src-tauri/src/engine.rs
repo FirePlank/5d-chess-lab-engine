@@ -31,6 +31,9 @@ pub struct Job {
     pub skill: u32,
     /// Play known opening theory without searching.
     pub book: bool,
+    /// A rule variant's search (Atomic, Duck, Hex 5D: the site's `vsearch` request, as compact
+    /// JSON), sent to the engine as `vsearch <json>` instead of `position` and `go` (proto 3).
+    pub variant: Option<String>,
 }
 
 /// The engine's side of the clock in a game, in milliseconds.
@@ -48,7 +51,17 @@ impl Job {
         let s = |k: &str| v.get(k).and_then(|x| x.as_str());
         let n = |k: &str| v.get(k).and_then(|x| x.as_u64());
         let sid = s("sid")?;
-        let position = s("position")?.trim();
+        // A variant search carries its position in `variant` (one line of JSON: serde escapes
+        // every control character).
+        let variant = match v.get("variant") {
+            Some(x) if x.is_object() => Some(serde_json::to_string(x).ok()?.chars().take(2_000_001).collect::<String>()),
+            Some(_) => return None,
+            None => None,
+        };
+        if variant.as_ref().is_some_and(|j| j.len() > 2_000_000) {
+            return None;
+        }
+        let position = if variant.is_some() { s("position").unwrap_or("variant").trim() } else { s("position")?.trim() };
         if sid.is_empty() || sid.len() > 64 || !sid.chars().all(|c| c.is_ascii_alphanumeric()) {
             return None;
         }
@@ -74,8 +87,35 @@ impl Job {
             }),
             skill: n("skillLevel").unwrap_or(8).clamp(1, 8) as u32,
             book: v.get("book").and_then(|x| x.as_bool()).unwrap_or(false),
+            variant,
         })
     }
+}
+
+/// The `go` command of a standard search.
+fn go_command(j: &Job) -> String {
+    let mut go = String::from("go");
+    if let Some(d) = j.depth {
+        go += &format!(" depth {d}");
+    }
+    match &j.clock {
+        // The engine's own time management; both sides get the engine's clock, as it
+        // reads only the side to move's.
+        Some(c) => {
+            go += &format!(
+                " wtime {t} btime {t} winc {i} binc {i} wdelay {d} bdelay {d} wtldelay {l} btldelay {l}",
+                t = c.time_left,
+                i = c.increment,
+                d = c.delay,
+                l = c.tl_delay
+            )
+        }
+        None => go += &format!(" movetime {}", j.movetime),
+    }
+    if let Some(n) = j.nodes {
+        go += &format!(" nodes {n}");
+    }
+    go
 }
 
 pub enum EngineMsg {
@@ -411,7 +451,12 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
                 }
                 let line = line.trim();
                 if let Phase::Starting(_) = phase {
-                    if line == "5duciok" {
+                    if let Some(rest) = line.strip_prefix("option name RuleVariants ") {
+                        // The site's rule variants the engine searches (`vsearch`).
+                        let list = rest.split(" default ").nth(1).unwrap_or("");
+                        let list: Vec<String> = list.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                        shared.update(true, |s| s.variants = list);
+                    } else if line == "5duciok" {
                         phase = Phase::Ready;
                         shared.update(true, |s| s.engine = "ready");
                     } else if let Some(name) = line.strip_prefix("id name ")
@@ -421,7 +466,28 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
                         shared.update(true, |s| s.engine_name = name);
                     }
                 } else if phase == Phase::Searching {
-                    if let Some(rest) = line.strip_prefix("info ") {
+                    if let Some(v) = line.strip_prefix("info string vinfo ") {
+                        // A variant search's progress: only the latest matters.
+                        if !stopping {
+                            buffered.clear();
+                            buffered.push(format!("vinfo {v}"));
+                        }
+                    } else if let Some(r) = line.strip_prefix("vresult ") {
+                        if let Some(j) = job.take() {
+                            if !buffered.is_empty() {
+                                relay(json!({ "t": "info", "sid": j.sid, "id": j.id, "lines": std::mem::take(&mut buffered) }));
+                            }
+                            let result: serde_json::Value = serde_json::from_str(r.trim()).unwrap_or(serde_json::Value::Null);
+                            match result.get("error").and_then(|e| e.as_str()) {
+                                Some(e) => relay(json!({ "t": "error", "sid": j.sid, "id": j.id, "message": format!("The engine refused the position: {e}") })),
+                                None => relay(json!({ "t": "done", "sid": j.sid, "id": j.id, "bestmove": null, "vresult": result })),
+                            }
+                        }
+                        buffered.clear();
+                        stopping = false;
+                        phase = Phase::Ready;
+                        shared.update(true, |s| s.engine = "ready");
+                    } else if let Some(rest) = line.strip_prefix("info ") {
                         if rest.starts_with("position error") || rest.starts_with("illegal") || rest.starts_with("bad ") {
                             job_error = Some(rest.to_string());
                         } else if !stopping && useful(rest) {
@@ -478,32 +544,15 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
                 ok &= p.send(&format!("setoption name OwnBook value {}", j.book));
             }
             applied = (threads, hash, j.multipv, j.skill, Some(j.book));
-            if j.new_game {
-                ok &= p.send("5ducinewgame");
-            }
-            ok &= p.send(&format!("position {}", j.position));
-            let mut go = String::from("go");
-            if let Some(d) = j.depth {
-                go += &format!(" depth {d}");
-            }
-            match &j.clock {
-                // The engine's own time management; both sides get the engine's clock, as it
-                // reads only the side to move's.
-                Some(c) => {
-                    go += &format!(
-                        " wtime {t} btime {t} winc {i} binc {i} wdelay {d} bdelay {d} wtldelay {l} btldelay {l}",
-                        t = c.time_left,
-                        i = c.increment,
-                        d = c.delay,
-                        l = c.tl_delay
-                    )
+            if let Some(req) = &j.variant {
+                ok &= p.send(&format!("vsearch {req}"));
+            } else {
+                if j.new_game {
+                    ok &= p.send("5ducinewgame");
                 }
-                None => go += &format!(" movetime {}", j.movetime),
+                ok &= p.send(&format!("position {}", j.position));
+                ok &= p.send(&go_command(&j));
             }
-            if let Some(n) = j.nodes {
-                go += &format!(" nodes {n}");
-            }
-            ok &= p.send(&go);
             if ok {
                 phase = Phase::Searching;
                 stopping = false;

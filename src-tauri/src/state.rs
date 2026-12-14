@@ -58,6 +58,8 @@ pub struct Status {
     pub engine_error: Option<String>,
     /// What runs: "Kairos 2.0.0", or the custom executable's own name.
     pub engine_name: String,
+    /// The site's rule variants the engine searches (`option name RuleVariants`), e.g. atomic.
+    pub variants: Vec<String>,
     /// "AVX2", "compatible", "native" or "custom".
     pub engine_build: String,
     /// A newer Kairos release than the installed one (its version, "2.1.0").
@@ -80,6 +82,7 @@ impl Default for Status {
             engine: "starting",
             engine_error: None,
             engine_name: String::new(),
+            variants: Vec::new(),
             engine_build: String::new(),
             engine_update: None,
             app_update: None,
