@@ -121,6 +121,9 @@ fn go_command(j: &Job) -> String {
 pub enum EngineMsg {
     Go(Job),
     Stop { sid: String, id: u64 },
+    /// A page left the channel (closed, crashed, lost its connection): its search stops, since
+    /// pages ask for a day and stop searches themselves.
+    PageLeft { sid: String },
     /// The engine to run changed: start it afresh.
     Restart,
     Line(u64, String),
@@ -405,6 +408,19 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
                 if phase == Phase::Searching
                     && !stopping
                     && job.as_ref().is_some_and(|j| j.sid == sid && j.id == id)
+                    && let Some(p) = proc.as_mut()
+                {
+                    p.send("stop");
+                    stopping = true;
+                }
+            }
+            EngineMsg::PageLeft { sid } => {
+                if pending.as_ref().is_some_and(|p| p.sid == sid) {
+                    pending = None;
+                }
+                if phase == Phase::Searching
+                    && !stopping
+                    && job.as_ref().is_some_and(|j| j.sid == sid)
                     && let Some(p) = proc.as_mut()
                 {
                     p.send("stop");

@@ -172,7 +172,13 @@ async fn session(shared: &Arc<Shared>, rx: &mut UnboundedReceiver<RelayCmd>) -> 
                             for k in o.keys().filter(|k| k.starts_with("page-")) { pages.insert(k.clone()); }
                         }
                         if let Some(o) = leaves.as_object() {
-                            for k in o.keys() { pages.remove(k); }
+                            for k in o.keys() {
+                                pages.remove(k);
+                                // A page gone: its search must not run on for the day it asked.
+                                if let Some(sid) = k.strip_prefix("page-") {
+                                    let _ = shared.engine.send(EngineMsg::PageLeft { sid: sid.to_string() });
+                                }
+                            }
                         }
                         let n = pages.len();
                         shared.update(true, |s| s.pages = n);
