@@ -10,7 +10,12 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
+
+/// How long a page that sends heartbeats may go quiet before its search stops (a hidden tab's
+/// timers may run once a minute).
+const LEASE: Duration = Duration::from_secs(90);
 
 /// A search a page asked for.
 #[derive(Clone, Debug)]
@@ -124,6 +129,10 @@ pub enum EngineMsg {
     /// A page left the channel (closed, crashed, lost its connection): its search stops, since
     /// pages ask for a day and stop searches themselves.
     PageLeft { sid: String },
+    /// A page's heartbeat (every few seconds while it is open): the search it wants running, if
+    /// any. Any other search of that page stops, so a lost `stop` costs seconds, not a day; and
+    /// a page that sent one and then goes quiet for LEASE has its search stopped.
+    Want { sid: String, id: Option<u64> },
     /// The engine to run changed: start it afresh.
     Restart,
     Line(u64, String),
@@ -293,6 +302,8 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
     let mut applied: (u32, u32, u32, u32, Option<bool>) = (0, 0, 0, 0, None);
     let mut crashes: Vec<Instant> = Vec::new();
     let mut restart_at: Option<Instant> = Some(Instant::now());
+    // Pages that send heartbeats: when each was last heard.
+    let mut heard: HashMap<String, Instant> = HashMap::new();
 
     let relay = |v: serde_json::Value| {
         let _ = shared.relay.send(RelayCmd::Send(v));
@@ -359,6 +370,21 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
             last_flush = Instant::now();
         }
 
+        // A page that sends heartbeats and went quiet: its search stops.
+        heard.retain(|_, t| t.elapsed() < LEASE * 4);
+        let quiet = |sid: &str| heard.get(sid).is_some_and(|t| t.elapsed() > LEASE);
+        if pending.as_ref().is_some_and(|p| quiet(&p.sid)) {
+            pending = None;
+        }
+        if phase == Phase::Searching
+            && !stopping
+            && job.as_ref().is_some_and(|j| quiet(&j.sid))
+            && let Some(p) = proc.as_mut()
+        {
+            p.send("stop");
+            stopping = true;
+        }
+
         let msg = match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(m) => m,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -376,6 +402,9 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
                 restart_at = Some(Instant::now());
             }
             EngineMsg::Go(j) => {
+                if let Some(t) = heard.get_mut(&j.sid) {
+                    *t = Instant::now();
+                }
                 if phase == Phase::Searching {
                     if !stopping
                         && let Some(p) = proc.as_mut()
@@ -414,7 +443,23 @@ pub fn run(shared: Arc<Shared>, tx: Sender<EngineMsg>, rx: Receiver<EngineMsg>) 
                     stopping = true;
                 }
             }
+            EngineMsg::Want { sid, id } => {
+                heard.insert(sid.clone(), Instant::now());
+                let unwanted = |j: &Job| j.sid == sid && Some(j.id) != id;
+                if pending.as_ref().is_some_and(unwanted) {
+                    pending = None;
+                }
+                if phase == Phase::Searching
+                    && !stopping
+                    && job.as_ref().is_some_and(unwanted)
+                    && let Some(p) = proc.as_mut()
+                {
+                    p.send("stop");
+                    stopping = true;
+                }
+            }
             EngineMsg::PageLeft { sid } => {
+                heard.remove(&sid);
                 if pending.as_ref().is_some_and(|p| p.sid == sid) {
                     pending = None;
                 }

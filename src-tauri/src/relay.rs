@@ -198,6 +198,11 @@ async fn session(shared: &Arc<Shared>, rx: &mut UnboundedReceiver<RelayCmd>) -> 
                                     push!("broadcast", json!({ "type": "broadcast", "event": "m", "payload": err }));
                                 }
                             }
+                            Some("want") => {
+                                if let Some(sid) = p["sid"].as_str() {
+                                    let _ = shared.engine.send(EngineMsg::Want { sid: sid.to_string(), id: p["id"].as_u64() });
+                                }
+                            }
                             Some("stop") => {
                                 if let (Some(sid), Some(id)) = (p["sid"].as_str(), p["id"].as_u64()) {
                                     let _ = shared.engine.send(EngineMsg::Stop { sid: sid.to_string(), id });

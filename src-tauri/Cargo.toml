@@ -1,6 +1,6 @@
 [package]
 name = "five-d-chess-lab-engine"
-version = "1.2.1"
+version = "1.2.2"
 description = "Runs Kairos on your computer for 5D Chess Lab's analysis board"
 edition = "2024"
 license = "GPL-3.0-only"
